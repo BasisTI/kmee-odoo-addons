@@ -2,9 +2,9 @@
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 """TG-152: férias que atravessam o mês no S-1200, rateadas por dias de gozo.
 
-MOS do eSocial S-1.3, S-1010, item 23 (pp. 112-114), exemplo (c): gozo de
-10/11 a 10/12 vai ao S-1200 de cada competência, rateado por dias. O exemplo diz
-"20 + 10"; a contagem de dias corridos inclusiva dá 21 + 10 (o MOS é impreciso).
+MOS do eSocial S-1.3, S-1010, item 23 (pp. 112-114), exemplo (c): gozo de 30 dias
+atravessando o mês (11/11 a 10/12: 20 + 10 dias corridos inclusivos) vai ao
+S-1200 de cada competência, rateado por dias.
 """
 
 import importlib.util
@@ -146,10 +146,10 @@ class TestS1200FeriasRateio(TransactionCase):
         return sum(float(i["vr_rubr"]) for i in s1200._build_itens_remun())
 
     def test_competencias_exemplo_c_do_mos(self):
-        """Gozo de 10/11 a 10/12: 21 dias em novembro, 10 em dezembro."""
-        slip = self._recibo("2026-11-10", "2026-12-10", [])
+        """Gozo de 11/11 a 10/12 (30 dias): 20 dias em novembro, 10 em dezembro."""
+        slip = self._recibo("2026-11-11", "2026-12-10", [])
         self.assertEqual(
-            slip._l10n_br_competencias_ferias(), [("2026-11", 21), ("2026-12", 10)]
+            slip._l10n_br_competencias_ferias(), [("2026-11", 20), ("2026-12", 10)]
         )
 
     def test_recibo_no_mes_e_uma_competencia_so(self):
@@ -166,46 +166,49 @@ class TestS1200FeriasRateio(TransactionCase):
         self.assertEqual(self._soma(self._s1200(slip, "2026-11")), 1000.0)
 
     def test_s1200_de_cada_competencia_rateado_por_dias(self):
-        # 31 dias: 21 em novembro, 10 em dezembro.
-        slip = self._recibo("2026-11-10", "2026-12-10", [3100.0])
+        # 30 dias: 20 em novembro, 10 em dezembro.
+        slip = self._recibo("2026-11-11", "2026-12-10", [3000.0])
         nov = self._soma(self._s1200(slip, "2026-11"))
         dez = self._soma(self._s1200(slip, "2026-12"))
-        self.assertEqual(nov, 2100.0)
+        self.assertEqual(nov, 2000.0)
         self.assertEqual(dez, 1000.0)
 
     def test_soma_das_partes_bate_com_o_recibo_ao_centavo(self):
         """Resíduo do arredondamento na última parte, com valores que não dividem."""
+        # 20/11 a 19/12: 11 + 19 = 30 dias (11/30 não divide exatamente os totais).
         for total in (1234.57, 0.05, 999.99, 3333.33, 10000.01):
-            slip = self._recibo("2026-11-10", "2026-12-10", [total])
+            slip = self._recibo("2026-11-20", "2026-12-19", [total])
             nov = self._soma(self._s1200(slip, "2026-11"))
             dez = self._soma(self._s1200(slip, "2026-12"))
             self.assertAlmostEqual(nov + dez, total, places=2, msg=str(total))
-            self.assertEqual(nov, round(total * 21 / 31, 2))
+            self.assertEqual(nov, round(total * 11 / 30, 2))
 
     def test_tres_competencias_residuo_na_ultima(self):
-        # 20/10 a 05/12: 12 + 30 + 5 = 47 dias.
-        slip = self._recibo("2026-10-20", "2026-12-05", [1000.01])
+        # 31/01 a 01/03 de 2026 (não bissexto): 1 + 28 + 1 = 30 dias em 3 meses.
+        slip = self._recibo("2026-01-31", "2026-03-01", [1000.01])
         partes = [
-            self._soma(self._s1200(slip, p)) for p in ("2026-10", "2026-11", "2026-12")
+            self._soma(self._s1200(slip, p)) for p in ("2026-01", "2026-02", "2026-03")
         ]
         self.assertAlmostEqual(sum(partes), 1000.01, places=2)
-        self.assertEqual(partes[0], round(1000.01 * 12 / 47, 2))
-        self.assertEqual(partes[1], round(1000.01 * 30 / 47, 2))
+        self.assertEqual(partes[0], round(1000.01 * 1 / 30, 2))
+        self.assertEqual(partes[1], round(1000.01 * 28 / 30, 2))
+        self.assertEqual(partes[2], round(1000.01 - partes[0] - partes[1], 2))
 
     def test_abono_e_terco_rateados_na_proporcao_dos_dias_de_gozo(self):
         """TG-152#P1: abono pecuniário e terço do abono rateiam como as férias."""
+        # 20/11 a 09/12: 11 + 9 = 20 dias de gozo (coerente com 10 dias de abono).
         slip = self._recibo(
-            "2026-11-10",
-            "2026-12-10",
-            [3100.0, 620.0, 206.67],
+            "2026-11-20",
+            "2026-12-09",
+            [2000.0, 620.0, 206.67],
             {1: "ABONO_PECUNIARIO", 2: "ADICIONAL_ABONO"},
         )
         nov = self._soma(self._s1200(slip, "2026-11"))
         dez = self._soma(self._s1200(slip, "2026-12"))
         self.assertEqual(
-            nov, 2100.0 + round(620.0 * 21 / 31, 2) + round(206.67 * 21 / 31, 2)
+            nov, 1100.0 + round(620.0 * 11 / 20, 2) + round(206.67 * 11 / 20, 2)
         )
-        self.assertAlmostEqual(nov + dez, 3100.0 + 620.0 + 206.67, places=2)
+        self.assertAlmostEqual(nov + dez, 2000.0 + 620.0 + 206.67, places=2)
 
     # ── Adiantamento (MOS S-1010, item 23, pp. 112-114, exemplos a e c) ─────
 
@@ -243,14 +246,14 @@ class TestS1200FeriasRateio(TransactionCase):
         self.assertEqual(set(nov), {"SAL_BASE"})
 
     def test_exemplo_c_opcao_2_gozo_parcial_no_mes_do_pagamento(self):
-        """10/11 a 10/12 pago em 07/11: 1015 só da parte de dezembro, em 11."""
+        """11/11 a 10/12 (20+10) pago em 07/11: 1015 só da parte de dezembro, em 11."""
         slip = self._pago(
-            self._recibo("2026-11-10", "2026-12-10", [3100.0]), "2026-11-07"
+            self._recibo("2026-11-11", "2026-12-10", [3000.0]), "2026-11-07"
         )
         self.assertEqual(slip._esocial_competencias_s1200(), ["2026-11", "2026-12"])
         nov = self._por_rubrica(self._s1200(slip, "2026-11"))
         dez = self._por_rubrica(self._s1200(slip, "2026-12"))
-        self.assertEqual(nov["SAL_BASE"], 2100.0)
+        self.assertEqual(nov["SAL_BASE"], 2000.0)
         self.assertEqual(nov["ANTECIPFERI"], 1000.0)
         self.assertNotIn("DESCANTECIPFERI", nov)
         self.assertEqual(dez["SAL_BASEMG"], 1000.0)
@@ -276,14 +279,14 @@ class TestS1200FeriasRateio(TransactionCase):
         self.assertEqual(desconto.l10n_br_esocial_cod_inc_irrf, "09")
         self.assertEqual(regra.l10n_br_esocial_nat_rubr_id.codigo, "1015")
         self.assertEqual(desconto.l10n_br_esocial_nat_rubr_id.codigo, "9221")
-        slip = self._recibo("2026-11-10", "2026-12-10", [3100.0])
-        antes = [slip._l10n_br_ratear_valor(3100.0, c) for c in ("2026-11", "2026-12")]
+        slip = self._recibo("2026-11-11", "2026-12-10", [3000.0])
+        antes = [slip._l10n_br_ratear_valor(3000.0, c) for c in ("2026-11", "2026-12")]
         self._pago(slip, "2026-11-07")
-        depois = [slip._l10n_br_ratear_valor(3100.0, c) for c in ("2026-11", "2026-12")]
+        depois = [slip._l10n_br_ratear_valor(3000.0, c) for c in ("2026-11", "2026-12")]
         self.assertEqual(antes, depois)
 
     def test_gerar_s1200_cria_um_evento_por_competencia(self):
-        slip = self._recibo("2026-11-10", "2026-12-10", [3100.0])
+        slip = self._recibo("2026-11-11", "2026-12-10", [3000.0])
         slip.state = "done"
         slip.l10n_br_esocial_data_pagamento = "2026-11-05"
         self.env["hr.payslip"].browse(slip.id).action_esocial_gerar_s1200()
@@ -503,7 +506,7 @@ class TestS1200FeriasRateio(TransactionCase):
         for regra in regras:
             self.assertEqual(regra._esocial_ide_tab_rubr_da_regra(), "BASIS")
             self.assertEqual(regra._esocial_chave_rubrica()[1], "BASIS")
-        slip = self._recibo("2026-11-10", "2026-12-10", [3100.0])
+        slip = self._recibo("2026-11-11", "2026-12-10", [3000.0])
         self._pago(slip, "2026-11-07")
         itens = self._s1200(slip, "2026-11")._build_itens_remun()
         self.assertEqual({i["ide_tab_rubr"] for i in itens}, {"BASIS"})
