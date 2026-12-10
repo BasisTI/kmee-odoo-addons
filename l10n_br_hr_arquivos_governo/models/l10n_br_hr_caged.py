@@ -180,9 +180,7 @@ class L10nBrHrCaged(models.Model):
         lines = []
         company = self.company_id
         partner = company.partner_id
-        cnpj = (
-            (partner.cnpj_cpf or "").replace(".", "").replace("-", "").replace("/", "")
-        )
+        cnpj = (partner.vat or "").replace(".", "").replace("-", "").replace("/", "")
 
         # Registro A - Estabelecimento autorizado
         lines.append(

@@ -180,7 +180,6 @@ class L10nBrHrSefip(models.Model):
         """Registro 00 - Header."""
         company = self.company_id
         partner = company.partner_id
-        (partner.cnpj_cpf or "").replace(".", "").replace("-", "").replace("/", "")
         return (
             "00"
             + " " * 51  # responsável (simplificado)
@@ -192,9 +191,7 @@ class L10nBrHrSefip(models.Model):
         """Registro 10 - Empresa."""
         company = self.company_id
         partner = company.partner_id
-        cnpj = (
-            (partner.cnpj_cpf or "").replace(".", "").replace("-", "").replace("/", "")
-        )
+        cnpj = (partner.vat or "").replace(".", "").replace("-", "").replace("/", "")
         return (
             "10"
             + " "  # tipo inscricao (1=CNPJ)
@@ -275,7 +272,7 @@ class L10nBrHrSefip(models.Model):
                 % (
                     int(self.mes),
                     self.ano,
-                    (self.company_id.partner_id.cnpj_cpf or "")
+                    (self.company_id.partner_id.vat or "")
                     .replace(".", "")
                     .replace("-", "")
                     .replace("/", ""),

@@ -163,7 +163,7 @@ class HrDirf(models.Model):
         company = self.company_id
         partner = company.partner_id
         cpf_resp = (
-            (partner.cnpj_cpf or "").replace(".", "").replace("-", "").replace("/", "")
+            (partner.vat or "").replace(".", "").replace("-", "").replace("/", "")
         )
         lines.append(
             "RESPO|%s|%s|%s|%s|"
@@ -175,9 +175,7 @@ class HrDirf(models.Model):
             )
         )
         # DECPJ - declarante PJ
-        cnpj = (
-            (partner.cnpj_cpf or "").replace(".", "").replace("-", "").replace("/", "")
-        )
+        cnpj = (partner.vat or "").replace(".", "").replace("-", "").replace("/", "")
         lines.append(
             "DECPJ|%s|%s|0|N|N|N|N|N|N|N|0|N|N|"
             % (
@@ -273,7 +271,7 @@ class HrDirf(models.Model):
                 "file_name": "DIRF_%d_%s.txt"
                 % (
                     self.ano_referencia,
-                    (self.company_id.partner_id.cnpj_cpf or "")
+                    (self.company_id.partner_id.vat or "")
                     .replace(".", "")
                     .replace("-", "")
                     .replace("/", ""),
