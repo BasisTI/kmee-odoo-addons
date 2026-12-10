@@ -58,7 +58,7 @@
                                     </td>
                                     <td>
                                         <span
-                                            t-out="employee.sudo().vat_formatted_cnpj or ''"
+                                            t-out="periodo._espelho_cpf_formatado(employee)"
                                         />
                                     </td>
                                 </tr>

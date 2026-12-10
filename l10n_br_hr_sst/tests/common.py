@@ -78,7 +78,7 @@ class SstCommon(TransactionCase):
         cls.employee = cls.env["hr.employee"].create(
             {
                 "name": "Trabalhador SST",
-                "vat": "314.159.265-90",
+                "vat": "076.166.929-90",
                 "job_id": cls.job.id,
             }
         )

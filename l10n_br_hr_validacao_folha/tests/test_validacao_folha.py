@@ -123,11 +123,9 @@ class TestValidacaoFolha(PayrollCommon):
     def test_cpf_invalid_digits_rejected(self):
         """Empregado com CPF de dígitos inválidos não confirma holerite."""
         emp = self._create_employee()
-        # O l10n_br_hr já recusa CPF inválido na gravação; o contexto desliga essa
-        # trava para exercitar a conferência própria da folha.
-        emp.with_context(
-            disable_cpf_cnpj_validation=True
-        ).vat = "123.456.789-00"  # dígitos verificadores incorretos
+        # CPF legado com dígitos verificadores incorretos, gravado com a
+        # validação do cadastro desligada.
+        emp.with_context(disable_cpf_cnpj_validation=True).vat = "12345678900"
         contract = self._create_contract(emp, wage=3000.00)
         payslip = self.env["hr.payslip"].create(
             self._create_payslip_vals(emp, contract)
