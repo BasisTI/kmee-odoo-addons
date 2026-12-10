@@ -314,6 +314,14 @@ msgid ""
 msgstr ""
 
 #. module: monetary_index_update
+#. odoo-python
+#: code:addons/monetary_index_update/models/monetary_update_service.py:0
+msgid ""
+"No strategy registry installed: install a module that provides "
+"'monetary.update.strategy' to use strategy '%s'."
+msgstr ""
+
+#. module: monetary_index_update
 #: model:ir.model.fields,field_description:monetary_index_update.field_monetary_index_rate__note
 msgid "Note"
 msgstr ""
