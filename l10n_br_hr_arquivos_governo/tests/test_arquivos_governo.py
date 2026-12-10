@@ -90,6 +90,49 @@ class TestDirf(TransactionCase):
         )
         self.assertEqual(lido.file_name, "DIRF_2020_HISTORICO.txt")
 
+    def test_dirf_gerar_descontinuado_cnpj_empresa(self):
+        """Geração interna da DIRF lê o CNPJ da empresa em partner_id.vat."""
+        cnpj_digitos = "11222333000181"
+        br = self.env.ref("base.br")
+        empresa = self.env["res.company"].create(
+            {
+                "name": "Empresa Teste DIRF",
+                "country_id": br.id,
+            }
+        )
+        empresa.partner_id.write(
+            {
+                "country_id": br.id,
+                "vat": "11.222.333/0001-81",
+            }
+        )
+        empregado = self.env["hr.employee"].create(
+            {
+                "name": "Empregado Teste DIRF",
+                "company_id": empresa.id,
+            }
+        )
+        dirf = self._create_dirf(
+            company_id=empresa.id,
+            employee_ids=[(6, 0, [empregado.id])],
+        )
+        dirf._gerar_dirf_descontinuado()
+        self.assertEqual(dirf.state, "open")
+        self.assertEqual(dirf.file_name, f"DIRF_2025_{cnpj_digitos}.txt")
+        linhas = dirf.file_content.split("\r\n")
+        self.assertTrue(
+            any(linha.startswith(f"RESPO|{cnpj_digitos[:11]}|") for linha in linhas),
+            linhas,
+        )
+        self.assertTrue(
+            any(linha.startswith(f"DECPJ|{cnpj_digitos}|") for linha in linhas),
+            linhas,
+        )
+        self.assertEqual(
+            base64.b64decode(dirf.file_binary).decode("ascii"),
+            dirf.file_content,
+        )
+
 
 class TestSefip(TransactionCase):
     @classmethod
@@ -154,6 +197,73 @@ class TestSefip(TransactionCase):
         self.assertEqual(
             base64.b64decode(lido.file_binary).decode("ascii"),
             conteudo,
+        )
+
+    def test_sefip_gerar_descontinuado_cnpj_empresa(self):
+        """Geração interna da SEFIP lê o CNPJ da empresa em partner_id.vat."""
+        cnpj_digitos = "11222333000181"
+        br = self.env.ref("base.br")
+        empresa = self.env["res.company"].create(
+            {
+                "name": "Empresa Teste SEFIP",
+                "country_id": br.id,
+            }
+        )
+        empresa.partner_id.write(
+            {
+                "country_id": br.id,
+                "vat": "11.222.333/0001-81",
+            }
+        )
+        empregado = self.env["hr.employee"].create(
+            {
+                "name": "Empregado Teste SEFIP",
+                "company_id": empresa.id,
+            }
+        )
+        estrutura = self.env["hr.payroll.structure"].search([], limit=1)
+        if not estrutura:
+            estrutura = self.env["hr.payroll.structure"].create(
+                {
+                    "name": "Estrutura Teste SEFIP",
+                    "code": "TST_SEFIP",
+                }
+            )
+        contrato = self.env["hr.contract"].create(
+            {
+                "name": "Contrato Teste SEFIP",
+                "employee_id": empregado.id,
+                "company_id": empresa.id,
+                "wage": 3000.0,
+                "date_start": "2024-01-01",
+                "state": "open",
+                "struct_id": estrutura.id,
+            }
+        )
+        self.env["hr.payslip"].create(
+            {
+                "name": "Holerite Teste SEFIP",
+                "employee_id": empregado.id,
+                "company_id": empresa.id,
+                "contract_id": contrato.id,
+                "struct_id": estrutura.id,
+                "date_from": "2024-01-01",
+                "date_to": "2024-01-31",
+                "state": "done",
+            }
+        )
+        sefip = self._create_sefip(company_id=empresa.id, mes="1", ano=2024)
+        sefip._gerar_sefip_descontinuado()
+        self.assertEqual(sefip.state, "open")
+        self.assertEqual(sefip.file_name, f"SEFIP_01_2024_{cnpj_digitos}.txt")
+        linhas = sefip.file_content.split("\r\n")
+        self.assertTrue(
+            any(linha.startswith(f"10 {cnpj_digitos}") for linha in linhas),
+            linhas,
+        )
+        self.assertEqual(
+            base64.b64decode(sefip.file_binary).decode("ascii"),
+            sefip.file_content,
         )
 
 
@@ -232,3 +342,49 @@ class TestCaged(TransactionCase):
         self.assertTrue(len(CATEGORIA_TRABALHADOR) > 20)
         self.assertEqual(SEFIP_CATEGORIA_TRABALHADOR["103"], "07")  # aprendiz
         self.assertEqual(SEFIP_CATEGORIA_TRABALHADOR["721"], "11")  # diretor s/ FGTS
+
+    def test_caged_gerar_descontinuado_cnpj_empresa(self):
+        """Geração interna do CAGED lê o CNPJ da empresa em partner_id.vat."""
+        cnpj_digitos = "11222333000181"
+        br = self.env.ref("base.br")
+        empresa = self.env["res.company"].create(
+            {
+                "name": "Empresa Teste CAGED",
+                "country_id": br.id,
+            }
+        )
+        empresa.partner_id.write(
+            {
+                "country_id": br.id,
+                "vat": "11.222.333/0001-81",
+            }
+        )
+        empregado = self.env["hr.employee"].create(
+            {
+                "name": "Empregado Teste CAGED",
+                "company_id": empresa.id,
+            }
+        )
+        self.env["hr.contract"].create(
+            {
+                "name": "Contrato Teste CAGED",
+                "employee_id": empregado.id,
+                "company_id": empresa.id,
+                "wage": 3000.0,
+                "date_start": "2024-01-10",
+                "state": "open",
+            }
+        )
+        caged = self._create_caged(company_id=empresa.id, mes="1", ano=2024)
+        caged._gerar_caged_descontinuado()
+        self.assertEqual(caged.state, "open")
+        self.assertEqual(caged.file_name, f"CAGED_01_2024_{cnpj_digitos}.txt")
+        linhas = caged.file_content.split("\r\n")
+        self.assertTrue(
+            any(linha.startswith(f"B{cnpj_digitos}") for linha in linhas),
+            linhas,
+        )
+        self.assertEqual(
+            base64.b64decode(caged.file_binary).decode("ascii"),
+            caged.file_content,
+        )
