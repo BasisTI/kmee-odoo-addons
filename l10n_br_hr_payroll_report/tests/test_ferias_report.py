@@ -252,7 +252,7 @@ class TestReciboAvisoFerias(PayrollCommon):
         html_aviso = self._html(
             "l10n_br_hr_payroll_report.action_report_aviso_ferias", leave
         )
-        self.assertIn("Fração 1 de 1", html_aviso)
+        self.assertRegex(html_aviso, r"Fração\s+1\s+de\s+1")
         self.assertIn("10 dias em abono", html_aviso)
 
     def test_recibo_sem_venda_de_dias(self):
