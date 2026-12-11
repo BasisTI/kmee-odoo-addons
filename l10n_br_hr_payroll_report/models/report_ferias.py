@@ -30,6 +30,16 @@ GRUPOS_EMISSAO_AVISO = ("hr_holidays.group_hr_holidays_user",)
 SEMANA_UTIL_PADRAO = {0, 1, 2, 3, 4}
 
 
+def _formatar_dias(dias):
+    """Formata quantidade de dias sem '.0' quando inteira e com vírgula quando fracionada."""
+    if not dias:
+        return "0"
+    valor = round(float(dias), 2)
+    if valor.is_integer():
+        return str(int(valor))
+    return f"{valor:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
 class ReportReciboFerias(models.AbstractModel):
     _name = "report.l10n_br_hr_payroll_report.report_recibo_ferias"
     _description = "Dados do recibo de férias"
@@ -182,6 +192,7 @@ class ReportReciboFerias(models.AbstractModel):
             else False,
             "dias_dobro": slip.l10n_br_dias_ferias_dobro,
             "dias_abono": slip.l10n_br_dias_ferias_vendidas,
+            "dias_abono_texto": _formatar_dias(slip.l10n_br_dias_ferias_vendidas),
             "valor_abono": linhas.get("ABONO_PECUNIARIO", 0.0),
             "terco_abono": linhas.get("ADICIONAL_ABONO", 0.0),
             "valor_ferias": linhas.get("FERIAS", 0.0),
@@ -219,11 +230,12 @@ class ReportReciboFerias(models.AbstractModel):
                     ("l10n_br_fora_de_vigor", "=", False),
                 ]
             )
-            .sorted(lambda p: (p.date_from, p.id))
         )
-        if slip.id not in validos.ids:
-            return 1, max(len(validos), 1)
-        return validos.ids.index(slip.id) + 1, len(validos)
+        blocos = self.env["hr.payslip"]._l10n_br_blocos_gozo_ferias(validos)
+        for idx, bloco in enumerate(blocos, start=1):
+            if slip in bloco["recibos"]:
+                return idx, len(blocos)
+        return 1, max(len(blocos), 1)
 
 
 class ReportAvisoFerias(models.AbstractModel):
@@ -352,6 +364,7 @@ class ReportAvisoFerias(models.AbstractModel):
                 }
             )
         antecedencia = (inicio - emissao).days
+        dias_abono = sum(recibos.mapped("l10n_br_dias_ferias_vendidas"))
         return {
             "inicio": inicio,
             "fim": fim,
@@ -359,7 +372,8 @@ class ReportAvisoFerias(models.AbstractModel):
             "retorno": modelo_recibo.retorno_ao_trabalho(
                 fim, contrato, leave.employee_id.company_id
             ),
-            "dias_abono": sum(recibos.mapped("l10n_br_dias_ferias_vendidas")),
+            "dias_abono": dias_abono,
+            "dias_abono_texto": _formatar_dias(dias_abono),
             "aquisitivo_inicio": alocacao.date_from if alocacao else False,
             "aquisitivo_fim": alocacao.date_to if alocacao else False,
             "fracao": fracao,

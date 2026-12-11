@@ -208,6 +208,53 @@ class TestReciboAvisoFerias(PayrollCommon):
         self.assertIn("Abono pecuniário:", html)
         self.assertIn("10 dias vendidos", html)
 
+    def test_abono_fracionado_formatado_no_recibo_e_aviso(self):
+        emp, contract, alloc = self._contrato()
+        slip = self._slip(
+            emp, contract, alloc, date(2025, 3, 14), date(2025, 3, 30), 17, 8.5
+        )
+        dados = self.modelo.dados_ferias(slip)
+        self.assertAlmostEqual(dados["dias_abono"], 8.5, places=4)
+        self.assertEqual(dados["dias_abono_texto"], "8,5")
+        html = self._html("l10n_br_hr_payroll_report.action_report_recibo_ferias", slip)
+        self.assertIn("8,5 dias vendidos", html)
+        leave = self._ausencia(emp, date(2025, 3, 14), date(2025, 3, 30))
+        dados_aviso = self.modelo_aviso.dados_aviso(
+            leave, data_emissao=date(2025, 2, 1)
+        )
+        self.assertAlmostEqual(dados_aviso["dias_abono"], 8.5, places=4)
+        self.assertEqual(dados_aviso["dias_abono_texto"], "8,5")
+        html_aviso = self._html(
+            "l10n_br_hr_payroll_report.action_report_aviso_ferias", leave
+        )
+        self.assertIn("8,5 dias em abono", html_aviso)
+
+    def test_ausencia_continua_dois_recibos_conta_como_uma_fracao(self):
+        """Gozo contínuo de 17/09 a 06/10 em dois recibos contíguos na mesma
+        alocação conta como 1 única fração no recibo e no aviso."""
+        emp, contract, alloc = self._contrato()
+        slip_set = self._slip(
+            emp, contract, alloc, date(2025, 9, 17), date(2025, 9, 30), 14, 7.0
+        )
+        slip_out = self._slip(
+            emp, contract, alloc, date(2025, 10, 1), date(2025, 10, 6), 6, 3.0
+        )
+        self.assertEqual(self.modelo._fracao(slip_set), (1, 1))
+        self.assertEqual(self.modelo._fracao(slip_out), (1, 1))
+        leave = self._ausencia(emp, date(2025, 9, 17), date(2025, 10, 6))
+        dados_aviso = self.modelo_aviso.dados_aviso(
+            leave, data_emissao=date(2025, 8, 1)
+        )
+        self.assertEqual(dados_aviso["fracao"], 1)
+        self.assertEqual(dados_aviso["fracoes"], 1)
+        self.assertAlmostEqual(dados_aviso["dias_abono"], 10.0, places=4)
+        self.assertEqual(dados_aviso["dias_abono_texto"], "10")
+        html_aviso = self._html(
+            "l10n_br_hr_payroll_report.action_report_aviso_ferias", leave
+        )
+        self.assertRegex(html_aviso, r"Fração\s+1\s+de\s+1")
+        self.assertIn("10 dias em abono", html_aviso)
+
     def test_recibo_sem_venda_de_dias(self):
         slip = self._recibo(dias=30, abono=0, fim=date(2025, 4, 1))
         html = self._html("l10n_br_hr_payroll_report.action_report_recibo_ferias", slip)
