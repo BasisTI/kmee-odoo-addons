@@ -596,9 +596,86 @@ class HrPayslip(models.Model):
         (mensais - self).compute_sheet()
         (rescisoes - self).compute_sheet()
 
+    _L10N_BR_CAMPOS_ABONO_DOBRO = (
+        "state",
+        "l10n_br_fora_de_vigor",
+        "l10n_br_ferias_allocation_id",
+        "l10n_br_dias_periodo_gozado",
+        "date_from",
+        "date_to",
+        "struct_id",
+    )
+
+    def _l10n_br_snapshot_abono_dobro(self, alloc_ids, excluir=None):
+        """Snapshot ``{slip_id: l10n_br_dias_abono_dobro}`` dos recibos de férias
+        ativos nas alocações informadas (TG-187)."""
+        if not alloc_ids:
+            return {}
+        domain = [
+            ("l10n_br_ferias_allocation_id", "in", list(alloc_ids)),
+            ("struct_id.code", "=", "FERIAS"),
+            ("state", "!=", "cancel"),
+            ("l10n_br_fora_de_vigor", "=", False),
+        ]
+        if excluir:
+            domain.append(("id", "not in", excluir.ids))
+        irmaos = self.env["hr.payslip"].search(domain)
+        return {slip.id: slip.l10n_br_dias_abono_dobro for slip in irmaos}
+
+    def _l10n_br_reconciliar_abono_dobro_irmaos(self, antes):
+        """Garante consistência da dobra do abono em recibos irmãos (TG-187).
+
+        Quando a criação, edição, cancelamento ou exclusão de um recibo de férias
+        altera o bloco contínuo de gozo e muda ``l10n_br_dias_abono_dobro`` de um
+        recibo irmão:
+        - se o irmão já está confirmado (``done``), bloqueia com ``ValidationError``;
+        - se o irmão está em rascunho/verificação com linhas calculadas, recalcula.
+        """
+        if not antes:
+            return
+        confirmados = self.env["hr.payslip"]
+        para_recalcular = self.env["hr.payslip"]
+        for slip_id, dobro_antes in antes.items():
+            slip = self.env["hr.payslip"].browse(slip_id).exists()
+            if not slip or slip.state == "cancel" or slip.l10n_br_fora_de_vigor:
+                continue
+            slip.invalidate_recordset(["l10n_br_dias_abono_dobro"])
+            if (
+                float_compare(
+                    slip.l10n_br_dias_abono_dobro, dobro_antes, precision_digits=4
+                )
+                == 0
+            ):
+                continue
+            if slip.state not in ("draft", "verify"):
+                confirmados |= slip
+            elif slip.line_ids:
+                para_recalcular |= slip
+        if confirmados:
+            raise ValidationError(
+                _(
+                    "Não é possível alterar ou cancelar este recibo de férias: "
+                    "%(confirmados)s, da mesma alocação, já está confirmado e "
+                    "teria a dobra do abono pecuniário alterada. Cancele o "
+                    "recibo confirmado antes.",
+                    confirmados=", ".join(
+                        confirmados.mapped(lambda r: r.number or r.name)
+                    ),
+                )
+            )
+        if para_recalcular:
+            para_recalcular.compute_sheet()
+
     @api.model_create_multi
     def create(self, vals_list):
+        alloc_ids = {
+            v.get("l10n_br_ferias_allocation_id")
+            for v in vals_list
+            if v.get("l10n_br_ferias_allocation_id")
+        }
+        antes_dobro = self._l10n_br_snapshot_abono_dobro(alloc_ids)
         slips = super().create(vals_list)
+        slips._l10n_br_reconciliar_abono_dobro_irmaos(antes_dobro)
         slips._l10n_br_reconciliar_participacao(
             {i: self._L10N_BR_PARTICIPACAO_NULA for i in slips.ids},
             slips._l10n_br_participacao(),
@@ -634,6 +711,16 @@ class HrPayslip(models.Model):
                         vals
                     )
                 return res
+        antes_dobro = {}
+        if (
+            self
+            and not self.env.context.get("l10n_br_em_compute")
+            and (set(vals) & set(self._L10N_BR_CAMPOS_ABONO_DOBRO))
+        ):
+            alloc_ids = set(self.mapped("l10n_br_ferias_allocation_id").ids)
+            if vals.get("l10n_br_ferias_allocation_id"):
+                alloc_ids.add(vals["l10n_br_ferias_allocation_id"])
+            antes_dobro = self._l10n_br_snapshot_abono_dobro(alloc_ids, excluir=self)
         if (
             not self
             or self.env.context.get("l10n_br_em_compute")
@@ -644,6 +731,8 @@ class HrPayslip(models.Model):
             antes = self._l10n_br_participacao()
             res = super().write(vals)
             self._l10n_br_reconciliar_participacao(antes, self._l10n_br_participacao())
+        if antes_dobro:
+            self._l10n_br_reconciliar_abono_dobro_irmaos(antes_dobro)
         if {
             "state",
             "l10n_br_ferias_allocation_id",
@@ -654,11 +743,14 @@ class HrPayslip(models.Model):
         return res
 
     def unlink(self):
+        alloc_ids = set(self.mapped("l10n_br_ferias_allocation_id").ids)
+        antes_dobro = self._l10n_br_snapshot_abono_dobro(alloc_ids, excluir=self)
         antes = self._l10n_br_participacao()
         employees = self.filtered(
             lambda slip: slip.struct_id.code == "FERIAS"
         ).employee_id
         res = super().unlink()
+        self.browse()._l10n_br_reconciliar_abono_dobro_irmaos(antes_dobro)
         self.browse()._l10n_br_reconciliar_participacao(antes, {})
         self.env["hr.leave"]._l10n_br_atualizar_notas(employees)
         return res
@@ -1044,6 +1136,8 @@ class HrPayslip(models.Model):
                 ]
             )
         )
+        if self._origin:
+            irmaos -= self._origin
         for bloco in self._l10n_br_blocos_gozo_ferias(irmaos | self):
             if self in bloco["recibos"]:
                 return bloco["inicio"]
@@ -1151,6 +1245,10 @@ class HrPayslip(models.Model):
         "l10n_br_ferias_allocation_id",
         "l10n_br_dias_periodo_gozado",
         "l10n_br_dias_abono",
+        "date_from",
+        "date_to",
+        "state",
+        "l10n_br_fora_de_vigor",
     )
     def _check_fracionamento_ferias(self):
         """Valida direito, indivisibilidade do abono e fracionamento (RF-19).
@@ -1164,7 +1262,7 @@ class HrPayslip(models.Model):
         """
         for rec in self:
             alloc = rec.l10n_br_ferias_allocation_id
-            if not alloc:
+            if not alloc or rec.state == "cancel" or rec.l10n_br_fora_de_vigor:
                 continue
             if not math.isfinite(rec.l10n_br_dias_abono):
                 raise ValidationError(

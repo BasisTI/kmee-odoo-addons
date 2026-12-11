@@ -194,6 +194,86 @@ class TestAbonoFracionado(VacationCommon):
         self.assertAlmostEqualMoney(
             self._get_line_total(slip_out, "ADICIONAL_FERIAS_DOBRO"), 400.00
         )
+        # Pseudorregistro em edição (new(..., origin=slip_out)) não duplica o
+        # registro gravado nem perde o início do bloco em setembro.
+        edicao = self.env["hr.payslip"].new(
+            {"l10n_br_dias_abono": 2.75}, origin=slip_out
+        )
+        self.assertEqual(edicao._l10n_br_inicio_bloco_gozo(), date(2026, 9, 17))
+        self.assertEqual(edicao.l10n_br_dias_abono_dobro, 0.0)
+
+    def test_consistencia_dobra_abono_recibo_confirmado_e_rascunho(self):
+        """Lançamento retroativo, cancelamento ou exclusão de recibo irmão não
+        pode deixar recibo já confirmado com dobra de abono inconsistente."""
+        emp = self._create_employee()
+        ctr = self._create_contract(emp, wage=6000.00, date_start=date(2024, 10, 1))
+        alloc = self._allocation(
+            emp, date_from=date(2024, 10, 1), date_to=date(2025, 9, 30)
+        )
+
+        # 1) Outubro em verificação (ABONO_DOBRO=600.00): ao criar setembro
+        # retroativamente, outubro é recalculado automaticamente para 0.0.
+        slip_out = self._slip(
+            emp, ctr, alloc, date(2026, 10, 1), date(2026, 10, 6), 6, 3.0
+        )
+        slip_out.compute_sheet()
+        self.assertAlmostEqualMoney(
+            self._get_line_total(slip_out, "ABONO_DOBRO"), 600.00
+        )
+        slip_set_rasc = self._slip(
+            emp, ctr, alloc, date(2026, 9, 17), date(2026, 9, 30), 14, 7.0
+        )
+        self.assertAlmostEqualMoney(self._get_line_total(slip_out, "ABONO_DOBRO"), 0.0)
+        # Limpa setembro (outubro ainda em verify: volta a ter ABONO_DOBRO=600)
+        slip_set_rasc.unlink()
+        self.assertAlmostEqualMoney(
+            self._get_line_total(slip_out, "ABONO_DOBRO"), 600.00
+        )
+
+        # 2) Confirmar outubro primeiro e tentar criar setembro retroativamente -> bloqueia.
+        slip_out.action_payslip_done()
+        with self.assertRaises(ValidationError):
+            self._slip(emp, ctr, alloc, date(2026, 9, 17), date(2026, 9, 30), 14, 7.0)
+
+        # 3) Cancelando outubro primeiro, permite lançar setembro, voltar
+        # outubro para rascunho, recalcular e confirmar ambos com consistência.
+        slip_out.action_payslip_cancel()
+        slip_set = self._slip(
+            emp, ctr, alloc, date(2026, 9, 17), date(2026, 9, 30), 14, 7.0
+        )
+        slip_out.action_payslip_draft()
+        slip_out.compute_sheet()
+        self.assertAlmostEqualMoney(self._get_line_total(slip_out, "ABONO_DOBRO"), 0.0)
+        self.assertAlmostEqualMoney(
+            self._get_line_total(slip_out, "FERIAS_DOBRO"), 1200.00
+        )
+        slip_out.action_payslip_done()
+
+        # 4) Com outubro confirmado (ABONO_DOBRO=0) e setembro em rascunho,
+        # tentar cancelar ou excluir setembro -> bloqueia para manter consistência.
+        with self.assertRaises(ValidationError):
+            slip_set.action_payslip_cancel()
+        with self.assertRaises(ValidationError):
+            slip_set.unlink()
+        slip_set.compute_sheet()
+        slip_set.action_payslip_done()
+        self.assertEqual(slip_out.l10n_br_dias_abono_dobro, 0.0)
+        self.assertAlmostEqualMoney(self._get_line_total(slip_out, "ABONO_DOBRO"), 0.0)
+
+    def test_write_datas_abrindo_lacuna_bloqueado_por_fracionamento(self):
+        """Alterar apenas date_from/date_to via write() abrindo lacuna de 1 dia
+        separa em dois blocos (17 e 3 dias) e dispara ValidationError."""
+        emp = self._create_employee()
+        ctr = self._create_contract(emp, wage=6000.00, date_start=date(2024, 1, 1))
+        alloc = self._allocation(emp)
+        self._slip(emp, ctr, alloc, date(2026, 9, 14), date(2026, 9, 30), 17, 8.5)
+        slip_out = self._slip(
+            emp, ctr, alloc, date(2026, 10, 1), date(2026, 10, 3), 3, 1.5
+        )
+        with self.assertRaises(ValidationError):
+            slip_out.write(
+                {"date_from": date(2026, 10, 2), "date_to": date(2026, 10, 4)}
+            )
 
     def test_dizima_periodica_sem_falso_positivo_nem_residuo(self):
         """Soma de frações cuja soma em IEEE 754 supera 10 por 1e-15 (10*10/19 +
