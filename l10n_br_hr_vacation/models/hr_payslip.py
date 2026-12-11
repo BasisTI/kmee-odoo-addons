@@ -656,8 +656,8 @@ class HrPayslip(models.Model):
                 _(
                     "Não é possível alterar ou cancelar este recibo de férias: "
                     "%(confirmados)s, da mesma alocação, já está confirmado e "
-                    "teria a dobra do abono pecuniário alterada. Cancele o "
-                    "recibo confirmado antes.",
+                    "teria a dobra do abono pecuniário alterada. Volte o "
+                    "recibo confirmado para rascunho ou cancele-o antes.",
                     confirmados=", ".join(
                         confirmados.mapped(lambda r: r.number or r.name)
                     ),

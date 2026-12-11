@@ -235,8 +235,9 @@ class TestAbonoFracionado(VacationCommon):
         with self.assertRaises(ValidationError):
             self._slip(emp, ctr, alloc, date(2026, 9, 17), date(2026, 9, 30), 14, 7.0)
 
-        # 3) Cancelando outubro primeiro, permite lançar setembro, voltar
-        # outubro para rascunho, recalcular e confirmar ambos com consistência.
+        # 3) Voltando outubro para rascunho (e cancelando ou mantendo em rascunho),
+        # permite lançar setembro, recalcular e confirmar ambos com consistência.
+        slip_out.action_payslip_draft()
         slip_out.action_payslip_cancel()
         slip_set = self._slip(
             emp, ctr, alloc, date(2026, 9, 17), date(2026, 9, 30), 14, 7.0
