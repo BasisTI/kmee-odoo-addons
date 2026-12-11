@@ -598,6 +598,9 @@ class HrPayslip(models.Model):
 
     _L10N_BR_CAMPOS_ABONO_DOBRO = (
         "state",
+        "l10n_br_estorno",
+        "refunded_id",
+        "credit_note",
         "l10n_br_fora_de_vigor",
         "l10n_br_ferias_allocation_id",
         "l10n_br_dias_periodo_gozado",
@@ -633,6 +636,9 @@ class HrPayslip(models.Model):
         """
         if not antes:
             return
+        # Garante que l10n_br_fora_de_vigor (ex.: alterado por refund_sheet via
+        # refunded_id) esteja recomputado e gravado antes das consultas de bloco.
+        self.env["hr.payslip"].flush_model(["l10n_br_fora_de_vigor"])
         confirmados = self.env["hr.payslip"]
         para_recalcular = self.env["hr.payslip"]
         for slip_id, dobro_antes in antes.items():
@@ -1248,6 +1254,9 @@ class HrPayslip(models.Model):
         "date_from",
         "date_to",
         "state",
+        "l10n_br_estorno",
+        "refunded_id",
+        "credit_note",
         "l10n_br_fora_de_vigor",
     )
     def _check_fracionamento_ferias(self):

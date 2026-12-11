@@ -261,6 +261,44 @@ class TestAbonoFracionado(VacationCommon):
         self.assertEqual(slip_out.l10n_br_dias_abono_dobro, 0.0)
         self.assertAlmostEqualMoney(self._get_line_total(slip_out, "ABONO_DOBRO"), 0.0)
 
+    def test_refund_sheet_protege_confirmado_e_recalcula_verificacao(self):
+        """Devolução (refund_sheet) em setembro com outubro confirmado bloqueia
+        com ValidationError; com outubro em verificação, recalcula a dobra."""
+        emp = self._create_employee()
+        ctr = self._create_contract(emp, wage=6000.00, date_start=date(2024, 10, 1))
+        alloc = self._allocation(
+            emp, date_from=date(2024, 10, 1), date_to=date(2025, 9, 30)
+        )
+        slip_set = self._slip(
+            emp, ctr, alloc, date(2026, 9, 17), date(2026, 9, 30), 14, 7.0
+        )
+        slip_out = self._slip(
+            emp, ctr, alloc, date(2026, 10, 1), date(2026, 10, 6), 6, 3.0
+        )
+        slip_set.compute_sheet()
+        slip_out.compute_sheet()
+        slip_set.action_payslip_done()
+        slip_out.action_payslip_done()
+
+        # Com outubro confirmado (done), refund_sheet() em setembro deve bloquear
+        with self.assertRaises(ValidationError):
+            slip_set.refund_sheet()
+
+        # Voltando outubro para rascunho/verificação, refund_sheet() em setembro
+        # passa e recalcula outubro automaticamente para dobrar o abono.
+        slip_out.action_payslip_draft()
+        slip_out.compute_sheet()
+        self.assertAlmostEqualMoney(self._get_line_total(slip_out, "ABONO_DOBRO"), 0.0)
+        slip_set.refund_sheet()
+        self.assertTrue(slip_set.l10n_br_fora_de_vigor)
+        self.assertAlmostEqual(slip_out.l10n_br_dias_abono_dobro, 3.0, places=4)
+        self.assertAlmostEqualMoney(
+            self._get_line_total(slip_out, "ABONO_DOBRO"), 600.00
+        )
+        self.assertAlmostEqualMoney(
+            self._get_line_total(slip_out, "ADICIONAL_ABONO_DOBRO"), 200.00
+        )
+
     def test_write_datas_abrindo_lacuna_bloqueado_por_fracionamento(self):
         """Alterar apenas date_from/date_to via write() abrindo lacuna de 1 dia
         separa em dois blocos (17 e 3 dias) e dispara ValidationError."""
