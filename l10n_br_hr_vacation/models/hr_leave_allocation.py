@@ -493,7 +493,7 @@ class HrLeaveAllocation(models.Model):
     @api.model
     def _l10n_br_saldo_corridos(self, alocacoes):
         """Dias de direito de cada período, menos o abono já lançado em recibo."""
-        abono = defaultdict(int)
+        abono = defaultdict(float)
         recibos = (
             self.env["hr.payslip"]
             .sudo()
@@ -508,7 +508,7 @@ class HrLeaveAllocation(models.Model):
             abono[recibo.l10n_br_ferias_allocation_id.id] += recibo.l10n_br_dias_abono
         # TG-165: período perdido (art. 133) não tem saldo de férias a debitar.
         return {
-            alloc: 0
+            alloc: 0.0
             if alloc.l10n_br_periodo_perdido
             else alloc.number_of_days - abono[alloc.id]
             for alloc in alocacoes

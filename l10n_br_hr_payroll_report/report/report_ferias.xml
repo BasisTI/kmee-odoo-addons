@@ -165,7 +165,7 @@
                                     <strong>Abono pecuniário:</strong>
                                     &#160;
                                     <t t-if="f['dias_abono']"><t
-                                        t-esc="f['dias_abono']"
+                                        t-esc="f['dias_abono_texto']"
                                     /> dias vendidos</t>
                                     <t t-else="">não há venda de dias</t>
                                 </td>
@@ -398,7 +398,9 @@
                         </p>
                         <p t-if="a['dias_abono']">
                             Foi solicitada a conversão de
-                            <t t-esc="a['dias_abono']" /> dias em abono pecuniário.
+                            <t
+                            t-esc="a['dias_abono_texto']"
+                        /> dias em abono pecuniário.
                         </p>
                         <p>
                             O pagamento será feito até

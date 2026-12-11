@@ -8,7 +8,7 @@ from dateutil.relativedelta import relativedelta
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
-from odoo.tools import html_escape
+from odoo.tools import float_compare, html_escape
 
 from odoo.addons.l10n_br_hr_payroll.models import salary_rules_br
 
@@ -144,13 +144,14 @@ class HrPayslip(models.Model):
         "Só tem efeito quando l10n_br_ferias_allocation_id está definido; "
         "sem alocação, usa-se o caminho legado (l10n_br_abono_pecuniario).",
     )
-    l10n_br_dias_abono = fields.Integer(
+    l10n_br_dias_abono = fields.Float(
         string="Dias de Abono Pecuniário (Venda)",
         help="Dias vendidos como abono pecuniário NESTE holerite (CLT art. "
         "143), até 1/3 dos dias de direito do período aquisitivo vinculado. "
-        "O abono é indivisível (CLT art. 143 §2º): só pode ser lançado em "
-        "UMA das frações. Só tem efeito com l10n_br_ferias_allocation_id "
-        "definido; sem alocação, usa-se l10n_br_abono_pecuniario (legado).",
+        "Aceita valores fracionados (por exemplo, abono rateado pela "
+        "competência em gozo que atravessa o mês). Só tem efeito com "
+        "l10n_br_ferias_allocation_id definido; sem alocação, usa-se "
+        "l10n_br_abono_pecuniario (legado).",
     )
     l10n_br_ferias_salario = fields.Float(
         string="Salário na Remuneração das Férias",
@@ -185,7 +186,7 @@ class HrPayslip(models.Model):
         "dobram, quando o gozo o atravessa (Súmula 81 do TST). O abono "
         "pecuniário tem a regra própria de ``l10n_br_dias_abono_dobro``.",
     )
-    l10n_br_dias_abono_dobro = fields.Integer(
+    l10n_br_dias_abono_dobro = fields.Float(
         string="Dias de Abono em Dobro",
         compute="_compute_dias_ferias_dobro",
         help="Dias de abono pecuniário pagos em dobro, com o terço (TG-139#P1): "
@@ -996,7 +997,7 @@ class HrPayslip(models.Model):
             alloc = rec.l10n_br_ferias_allocation_id
             dias = rec.l10n_br_dias_ferias_gozadas
             rec.l10n_br_dias_ferias_dobro = 0
-            rec.l10n_br_dias_abono_dobro = 0
+            rec.l10n_br_dias_abono_dobro = 0.0
             if (
                 alloc
                 and alloc.date_to
@@ -1028,9 +1029,9 @@ class HrPayslip(models.Model):
             elif rec.l10n_br_abono_pecuniario:
                 rec.l10n_br_dias_ferias_vendidas = 30 - rec.l10n_br_dias_ferias_gozadas
             else:
-                rec.l10n_br_dias_ferias_vendidas = 0
+                rec.l10n_br_dias_ferias_vendidas = 0.0
 
-    l10n_br_dias_ferias_vendidas = fields.Integer(
+    l10n_br_dias_ferias_vendidas = fields.Float(
         string="Dias de Férias Vendidas",
         compute="_compute_dias_ferias_vendidas",
         help="Dias vendidos como abono pecuniário neste holerite (soma o "
@@ -1101,7 +1102,8 @@ class HrPayslip(models.Model):
             if not alloc:
                 continue
             direito = alloc.number_of_days
-            if rec.l10n_br_dias_abono > direito / 3:
+            max_abono = direito / 3.0
+            if float_compare(rec.l10n_br_dias_abono, max_abono, precision_digits=4) > 0:
                 raise ValidationError(
                     _(
                         "O abono pecuniário não pode superar 1/3 dos dias de "
@@ -1109,9 +1111,12 @@ class HrPayslip(models.Model):
                         "máximo de %(maximo)s dias para %(direito)s dias de "
                         "direito."
                     )
-                    % {"maximo": direito / 3, "direito": direito}
+                    % {"maximo": max_abono, "direito": direito}
                 )
-            if rec.l10n_br_dias_periodo_gozado < 0 or rec.l10n_br_dias_abono < 0:
+            if (
+                rec.l10n_br_dias_periodo_gozado < 0
+                or float_compare(rec.l10n_br_dias_abono, 0.0, precision_digits=4) < 0
+            ):
                 raise ValidationError(
                     _("Os dias gozados e vendidos não podem ser negativos.")
                 )
@@ -1152,8 +1157,25 @@ class HrPayslip(models.Model):
                         )
                     )
             total_abono = sum(irmaos.mapped("l10n_br_dias_abono"))
+            if float_compare(total_abono, max_abono, precision_digits=4) > 0:
+                raise ValidationError(
+                    _(
+                        "A soma do abono pecuniário em todas as frações deste "
+                        "período aquisitivo (%(total)s) não pode superar 1/3 "
+                        "dos dias de direito (%(maximo)s dias para %(direito)s "
+                        "dias de direito, CLT art. 143)."
+                    )
+                    % {
+                        "total": total_abono,
+                        "maximo": max_abono,
+                        "direito": direito,
+                    }
+                )
             total_gozado = sum(dias_fracoes)
-            if total_gozado + total_abono > direito:
+            if (
+                float_compare(total_gozado + total_abono, direito, precision_digits=4)
+                > 0
+            ):
                 raise ValidationError(
                     _(
                         "A soma dos dias gozados e vendidos em todas as "
@@ -2133,7 +2155,7 @@ class HrPayslip(models.Model):
                 pagos.mapped("l10n_br_dias_abono")
             )
             restante = alloc.number_of_days - dias_pagos
-            if restante > 0:
+            if float_compare(restante, 0.0, precision_digits=4) > 0:
                 periodo_concessivo_fim = alloc._l10n_br_fim_concessivo()
                 dobro = self.date_to > periodo_concessivo_fim
                 resultado.append(
