@@ -180,7 +180,7 @@ class TestAbonoFracionado(VacationCommon):
                 "company_id": self.env.company.id,
             }
         )
-        self.assertEqual(rescisao._l10n_br_ferias_vencidas_pendentes(), [])
+        self.assertEqual(rescisao._l10n_br_ferias_vencidas_dados(), [])
 
     def test_validacoes_limites_abono_fracionado(self):
         """Validações de negativo, > 1/3 do direito, soma > 1/3 e gozo + abono > direito."""
