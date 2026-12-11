@@ -1,6 +1,7 @@
 # Copyright 2024 KMEE
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
+import math
 import re
 from datetime import date, timedelta
 
@@ -985,6 +986,69 @@ class HrPayslip(models.Model):
             else:
                 rec.l10n_br_dias_ferias_gozadas = 30
 
+    @api.model
+    def _l10n_br_blocos_gozo_ferias(self, recibos):
+        """Agrupa recibos contíguos da mesma alocação em blocos contínuos de gozo.
+
+        Cada recibo de gozo cobre ``date_from`` até ``date_from + dias - 1``.
+        Recibos consecutivos em que o seguinte começa exatamente no dia posterior
+        ao fim do gozo anterior (``fim + 1 dia == date_from``) representam um
+        único gozo contínuo repartido por competência (TG-187), e não frações
+        distintas para fins de CLT art. 134 §1º, dobra do abono e numeração de
+        fração em relatórios.
+        """
+        ordenados = recibos.filtered(
+            lambda p: p.l10n_br_dias_periodo_gozado > 0
+        ).sorted(lambda p: (p.date_from or date.min, p._origin.id or 0))
+        blocos = []
+        for slip in ordenados:
+            dias = slip.l10n_br_dias_periodo_gozado
+            fim_gozo = (
+                slip.date_from + timedelta(days=dias - 1) if slip.date_from else False
+            )
+            if (
+                blocos
+                and slip.date_from
+                and blocos[-1]["fim"]
+                and slip.date_from == blocos[-1]["fim"] + timedelta(days=1)
+            ):
+                blocos[-1]["fim"] = max(blocos[-1]["fim"], fim_gozo)
+                blocos[-1]["dias"] += dias
+                blocos[-1]["recibos"] |= slip
+            else:
+                blocos.append(
+                    {
+                        "inicio": slip.date_from,
+                        "fim": fim_gozo,
+                        "dias": dias,
+                        "recibos": slip,
+                    }
+                )
+        return blocos
+
+    def _l10n_br_inicio_bloco_gozo(self):
+        """Data de início do bloco contínuo de gozo a que este recibo pertence."""
+        self.ensure_one()
+        alloc = self.l10n_br_ferias_allocation_id
+        if not alloc or not self.date_from or self.l10n_br_dias_periodo_gozado <= 0:
+            return self.date_from
+        irmaos = (
+            self.env["hr.payslip"]
+            .sudo()
+            .search(
+                [
+                    ("l10n_br_ferias_allocation_id", "=", alloc.id),
+                    ("l10n_br_dias_periodo_gozado", ">", 0),
+                    ("state", "!=", "cancel"),
+                    ("l10n_br_fora_de_vigor", "=", False),
+                ]
+            )
+        )
+        for bloco in self._l10n_br_blocos_gozo_ferias(irmaos | self):
+            if self in bloco["recibos"]:
+                return bloco["inicio"]
+        return self.date_from
+
     @api.depends(
         "l10n_br_ferias_allocation_id",
         "l10n_br_ferias_allocation_id.date_to",
@@ -1003,9 +1067,10 @@ class HrPayslip(models.Model):
                 and alloc.date_to
                 and rec.date_from
                 and rec.struct_id.code == "FERIAS"
-                and rec.date_from > alloc._l10n_br_fim_concessivo()
             ):
-                rec.l10n_br_dias_abono_dobro = rec.l10n_br_dias_abono
+                inicio_gozo = rec._l10n_br_inicio_bloco_gozo()
+                if inicio_gozo and inicio_gozo > alloc._l10n_br_fim_concessivo():
+                    rec.l10n_br_dias_abono_dobro = rec.l10n_br_dias_abono
             if not alloc or not alloc.date_to or not rec.date_from or dias <= 0:
                 continue
             if rec.struct_id.code != "FERIAS":
@@ -1101,6 +1166,10 @@ class HrPayslip(models.Model):
             alloc = rec.l10n_br_ferias_allocation_id
             if not alloc:
                 continue
+            if not math.isfinite(rec.l10n_br_dias_abono):
+                raise ValidationError(
+                    _("Os dias de abono pecuniário devem ser um número finito.")
+                )
             direito = alloc.number_of_days
             max_abono = direito / 3.0
             if float_compare(rec.l10n_br_dias_abono, max_abono, precision_digits=4) > 0:
@@ -1130,8 +1199,9 @@ class HrPayslip(models.Model):
                 ]
             )
             fracoes = irmaos.filtered(lambda p: p.l10n_br_dias_periodo_gozado > 0)
-            dias_fracoes = fracoes.mapped("l10n_br_dias_periodo_gozado")
-            if len(fracoes) > 3:
+            blocos = self._l10n_br_blocos_gozo_ferias(fracoes)
+            dias_blocos = [bloco["dias"] for bloco in blocos]
+            if len(blocos) > 3:
                 raise ValidationError(
                     _(
                         "As férias só podem ser fracionadas em até 3 "
@@ -1139,8 +1209,8 @@ class HrPayslip(models.Model):
                         "Lei 13.467/2017)."
                     )
                 )
-            if len(fracoes) >= 2:
-                if max(dias_fracoes) < 14:
+            if len(blocos) >= 2:
+                if max(dias_blocos) < 14:
                     raise ValidationError(
                         _(
                             "No fracionamento das férias, pelo menos um "
@@ -1148,7 +1218,7 @@ class HrPayslip(models.Model):
                             "(CLT art. 134 §1º)."
                         )
                     )
-                if any(d < 5 for d in dias_fracoes):
+                if any(d < 5 for d in dias_blocos):
                     raise ValidationError(
                         _(
                             "No fracionamento das férias, nenhum período "
@@ -1171,7 +1241,7 @@ class HrPayslip(models.Model):
                         "direito": direito,
                     }
                 )
-            total_gozado = sum(dias_fracoes)
+            total_gozado = sum(dias_blocos)
             if (
                 float_compare(total_gozado + total_abono, direito, precision_digits=4)
                 > 0

@@ -272,6 +272,13 @@ class HrLeave(models.Model):
             data=fields.Date.to_string(leave.request_date_from),
         )
 
+    @staticmethod
+    def _l10n_br_formatar_dias(dias):
+        valor = round(float(dias), 2)
+        if valor.is_integer():
+            return str(int(valor))
+        return f"{valor:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
     def _l10n_br_recusar_excesso(self, leave, alloc, saldo, excesso):
         if alloc:
             raise ValidationError(
@@ -282,8 +289,8 @@ class HrLeave(models.Model):
                     "lance outra ausência para o resto.",
                     inicio=fields.Date.to_string(alloc.date_from),
                     fim=fields.Date.to_string(alloc.date_to),
-                    saldo=int(saldo),
-                    excesso=int(excesso),
+                    saldo=self._l10n_br_formatar_dias(saldo),
+                    excesso=self._l10n_br_formatar_dias(excesso),
                 )
             )
         completos = (

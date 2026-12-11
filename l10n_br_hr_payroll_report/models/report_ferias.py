@@ -230,11 +230,12 @@ class ReportReciboFerias(models.AbstractModel):
                     ("l10n_br_fora_de_vigor", "=", False),
                 ]
             )
-            .sorted(lambda p: (p.date_from, p.id))
         )
-        if slip.id not in validos.ids:
-            return 1, max(len(validos), 1)
-        return validos.ids.index(slip.id) + 1, len(validos)
+        blocos = self.env["hr.payslip"]._l10n_br_blocos_gozo_ferias(validos)
+        for idx, bloco in enumerate(blocos, start=1):
+            if slip in bloco["recibos"]:
+                return idx, len(blocos)
+        return 1, max(len(blocos), 1)
 
 
 class ReportAvisoFerias(models.AbstractModel):
